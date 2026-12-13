@@ -33,9 +33,11 @@ public static class RefReplacer
     {
         string text = await fileUtil.Read(inputPath, cancellationToken: cancellationToken);
 
+        string original = text;
         foreach (var (oldRef, newRef) in _replacements)
             text = text.Replace(oldRef, newRef);
 
-        await fileUtil.Write(outputPath, text, cancellationToken: cancellationToken);
+        if (inputPath != outputPath || !ReferenceEquals(original, text))
+            await fileUtil.Write(outputPath, text, cancellationToken: cancellationToken);
     }
 }

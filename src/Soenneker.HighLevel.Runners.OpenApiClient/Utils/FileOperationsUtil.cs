@@ -73,33 +73,24 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
 
         string commonDir = Path.Combine(openapiDocsDirectory, "common");
 
-        List<string> appsFiles = await _directoryUtil.GetFilesByExtension(appsDir, "", false, cancellationToken);
-        List<string> files = appsFiles.Where(f => f.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) ||
-                                                  f.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) ||
-                                                  f.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-                                      .ToList();
-
-        List<string> commonFilesRaw = await _directoryUtil.GetFilesByExtension(commonDir, "", false, cancellationToken);
-        List<string> commonFiles = commonFilesRaw.Where(f => f.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) ||
-                                                             f.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) ||
-                                                             f.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-                                                 .ToList();
-
-        files.AddRange(commonFiles);
+        List<string> files = await _directoryUtil.GetFilesByExtension(appsDir, "", false, cancellationToken);
+        files.AddRange(await _directoryUtil.GetFilesByExtension(commonDir, "", false, cancellationToken));
+        files.RemoveAll(static f => !f.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) &&
+                                    !f.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) &&
+                                    !f.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
 
         // Convert all dependencies before fixing any document, preserving relative reference filenames.
-        foreach (string file in files.Where(file => !file.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
-            await _yamlUtil.SaveAsJson(file, file, true, cancellationToken);
-
         foreach (string file in files)
-            await _openApiFixer.Fix(file, file, cancellationToken).NoSync();
+            if (!file.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                await _yamlUtil.SaveAsJson(file, file, true, cancellationToken);
 
-        (string prefix, string f)[] inputs = files.Select(f =>
-                                                  {
-                                                      string prefix = Path.GetFileNameWithoutExtension(f);
-                                                      return (prefix, f);
-                                                  })
-                                                  .ToArray();
+        var inputs = new (string prefix, string f)[files.Count];
+        for (int i = 0; i < files.Count; i++)
+        {
+            string file = files[i];
+            await _openApiFixer.Fix(file, file, cancellationToken).NoSync();
+            inputs[i] = (Path.GetFileNameWithoutExtension(file), file);
+        }
 
         OpenApiDocument merged = await _openApiMerger.MergeOpenApis(inputs, cancellationToken);
 
@@ -169,9 +160,8 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
             {
                 try
                 {
-                    List<string> dirFiles = await _directoryUtil.GetFilesByExtension(dir, "", false, cancellationToken);
-                    List<string> subDirs = await _directoryUtil.GetAllDirectories(dir, cancellationToken);
-                    if (dirFiles.Count == 0 && subDirs.Count == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!System.IO.Directory.EnumerateFileSystemEntries(dir).Any())
                     {
                         await _directoryUtil.Delete(dir, cancellationToken);
                         if (_logger.IsEnabled(LogLevel.Information))
